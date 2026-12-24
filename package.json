@@ -1,0 +1,67 @@
+{
+  "name": "mudae-sorter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A desktop and web app for sorting Mudae character collections.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build --turbopack",
+    "build:android": "cross-env CAPACITOR_EXPORT=1 next build --turbopack",
+    "start": "next start",
+    "android:prepare": "npm run build:android && cap sync android",
+    "android:open": "cap open android",
+    "build:desktop": "cross-env CAPACITOR_EXPORT=1 next build --turbopack",
+    "electron:dev": "concurrently -k \"npm:dev\" \"wait-on http://localhost:3000 && cross-env NODE_ENV=development electron .\"",
+    "electron:build": "npm run build:desktop && electron-builder --win dir",
+    "electron:installer": "npm run build:desktop && electron-builder --win nsis",
+    "lint": "eslint"
+  },
+  "build": {
+    "appId": "com.sentrisentri.mudaesorter",
+    "productName": "Mudae Sorter",
+    "directories": {
+      "output": "electron-installer"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "out/**/*"
+    ],
+    "win": {
+      "icon": "public/icon.ico",
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "next": "15.5.7",
+    "peerjs": "^1.5.5",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@eslint/eslintrc": "^3",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^9.2.5",
+    "cross-env": "^7.0.3",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9",
+    "eslint-config-next": "15.5.7",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "wait-on": "^8.0.5"
+  }
+}
