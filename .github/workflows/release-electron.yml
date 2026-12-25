@@ -35,14 +35,21 @@ jobs:
       - name: Build release assets
         run: npm run electron:package-release
 
+      - name: Prepare updater asset names
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+          Copy-Item "electron-installer\Mudae Sorter Setup $version.exe" "release-assets\Mudae-Sorter-Setup-$version.exe"
+          Copy-Item "electron-installer\Mudae Sorter Setup $version.exe.blockmap" "release-assets\Mudae-Sorter-Setup-$version.exe.blockmap"
+          Copy-Item "electron-installer\latest.yml" "release-assets\latest.yml"
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            electron-installer/*.exe
-            electron-installer/*.exe.blockmap
-            electron-installer/latest.yml
+            release-assets/*
           fail_on_unmatched_files: true
           generate_release_notes: true
           token: ${{ secrets.GITHUB_TOKEN }}
