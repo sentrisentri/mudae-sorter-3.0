@@ -1,6 +1,6 @@
 {
   "name": "mudae-sorter",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "A desktop and web app for sorting Mudae character collections.",
   "main": "main.js",
@@ -15,7 +15,7 @@
     "electron:dev": "concurrently -k \"npm:dev\" \"wait-on http://localhost:3000 && cross-env NODE_ENV=development electron .\"",
     "electron:build": "npm run build:desktop && electron-builder --win dir",
     "electron:installer": "npm run build:desktop && electron-builder --win nsis",
-    "electron:release": "npm run build:desktop && electron-builder --win nsis --publish always",
+    "electron:package-release": "npm run build:desktop && electron-builder --win nsis --publish never",
     "lint": "eslint"
   },
   "build": {

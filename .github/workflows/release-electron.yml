@@ -32,7 +32,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build and publish release
-        run: npm run electron:release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build release assets
+        run: npm run electron:package-release
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            electron-installer/*.exe
+            electron-installer/*.exe.blockmap
+            electron-installer/latest.yml
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          token: ${{ secrets.GITHUB_TOKEN }}

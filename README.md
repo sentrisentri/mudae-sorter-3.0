@@ -37,7 +37,7 @@ In Android Studio, build or run the `android` project on an emulator or connecte
 
 The Electron desktop app serves the static web build locally. Run `npm run electron:dev` for development, `npm run electron:build` for the unpacked Windows app, or `npm run electron:installer` to create the Windows setup executable in `electron-installer/`.
 
-Packaged Windows apps check GitHub Releases for updates at startup and every four hours. When an update is available, the app asks before downloading it, then offers to restart and install it. To publish an update, bump the version in `package.json`, commit and push the change to `main`, then push a matching version tag (for example, `v0.1.1`). The `Release Windows desktop app` GitHub Actions workflow builds and publishes the installer and update metadata. Releases can also be published locally with `GH_TOKEN` set and `npm run electron:release`.
+Packaged Windows apps check GitHub Releases for updates at startup and every four hours. When an update is available, the app asks before downloading it, then offers to restart and install it. To publish an update, bump the version in `package.json`, commit and push the change to `main`, then push a matching version tag (for example, `v0.1.3`). The `Release Windows desktop app` GitHub Actions workflow builds the installer and publishes it with the update metadata. Run `npm run electron:package-release` to build those release assets locally.
 
 The auto-updater only runs in packaged desktop builds. Existing installs made before auto-updates were added must be upgraded to a release that includes the updater once manually.
 
@@ -55,5 +55,5 @@ The auto-updater only runs in packaged desktop builds. Existing installs made be
 | `npm run electron:dev` | Run Next.js and Electron together in development |
 | `npm run electron:build` | Build the unpacked Windows Electron app |
 | `npm run electron:installer` | Build the Windows NSIS setup executable |
-| `npm run electron:release` | Build and publish a Windows GitHub release (requires `GH_TOKEN`) |
+| `npm run electron:package-release` | Build the Windows installer and auto-update metadata |
 | `npm run lint` | Run ESLint |
