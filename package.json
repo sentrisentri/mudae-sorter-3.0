@@ -1,6 +1,6 @@
 {
   "name": "mudae-sorter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A desktop and web app for sorting Mudae character collections.",
   "main": "main.js",
@@ -15,6 +15,7 @@
     "electron:dev": "concurrently -k \"npm:dev\" \"wait-on http://localhost:3000 && cross-env NODE_ENV=development electron .\"",
     "electron:build": "npm run build:desktop && electron-builder --win dir",
     "electron:installer": "npm run build:desktop && electron-builder --win nsis",
+    "electron:release": "npm run build:desktop && electron-builder --win nsis --publish always",
     "lint": "eslint"
   },
   "build": {
@@ -30,16 +31,25 @@
     ],
     "win": {
       "icon": "public/icon.ico",
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "sentrisentri",
+      "repo": "mudae-sorter-3.0",
+      "releaseType": "release"
     }
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "next": "15.5.7",
     "peerjs": "^1.5.5",
     "react": "19.1.0",
