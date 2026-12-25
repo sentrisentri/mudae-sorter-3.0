@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import packageInfo from '../../package.json';
 
 type SorterEntry = {
   id: string;
@@ -11,6 +12,60 @@ type SorterEntry = {
 };
 
 const allowedImageHosts = new Set(['mudae.net', 'cdn.imgchest.com']);
+
+function getTradeCommandNames(selectedIds: string[], collection: SorterEntry[]) {
+  return selectedIds.flatMap((id) => {
+    const card = collection.find((entry) => entry.id === id);
+    if (!card || card.id.startsWith('custom-ka-') || card.id.startsWith('online-ka-')) return [];
+    return [card.name];
+  });
+}
+
+function TradeCommandControl({ names }: { names: string[] }) {
+  const [command, setCommand] = useState('');
+  const [copyLabel, setCopyLabel] = useState('Copy');
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyLabel('Copied');
+    } catch {
+      setCopyLabel('Failed');
+    }
+    window.setTimeout(() => setCopyLabel('Copy'), 1200);
+  };
+
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={() => setCommand(names.join(' $ '))}
+        disabled={names.length === 0}
+        className="min-h-9 self-start rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        Trade Command
+      </button>
+      {command && (
+        <div className="flex min-w-0 gap-2">
+          <input
+            type="text"
+            aria-label="Trade command"
+            readOnly
+            value={command}
+            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+          />
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="min-h-9 rounded-lg border border-teal-500/40 bg-teal-400/10 px-3 py-1.5 text-xs font-semibold text-teal-200 hover:bg-teal-400/20"
+          >
+            {copyLabel}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function MudaeSorterPage() {
   const [rawInput, setRawInput] = useState('');
@@ -30,6 +85,7 @@ export default function MudaeSorterPage() {
 
   // Trade Zone states
   const [activeTab, setActiveTab] = useState<'sorter' | 'trade' | 'online'>('sorter');
+  const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [tradeInputA, setTradeInputA] = useState('');
   const [tradeInputB, setTradeInputB] = useState('');
   const [collectionA, setCollectionA] = useState<SorterEntry[]>([]);
@@ -65,7 +121,7 @@ export default function MudaeSorterPage() {
       name: `${kaNum.toLocaleString()} Kakera`,
       kakera: kaNum.toString(),
     };
-    setCollectionA((prev) => [...prev, newEntry]);
+    setCollectionA((prev) => [newEntry, ...prev]);
     setCustomKaA('');
   };
 
@@ -77,7 +133,7 @@ export default function MudaeSorterPage() {
       name: `${kaNum.toLocaleString()} Kakera`,
       kakera: kaNum.toString(),
     };
-    setCollectionB((prev) => [...prev, newEntry]);
+    setCollectionB((prev) => [newEntry, ...prev]);
     setCustomKaB('');
   };
 
@@ -287,7 +343,7 @@ export default function MudaeSorterPage() {
       name: `${kaNum.toLocaleString()} Kakera`,
       kakera: kaNum.toString(),
     };
-    const nextCollection = [...myOnlineCollection, newEntry];
+    const nextCollection = [newEntry, ...myOnlineCollection];
     setMyOnlineCollection(nextCollection);
     setMyCustomKa('');
     broadcastMyState(nextCollection, myOnlineSelectedIds);
@@ -756,12 +812,57 @@ export default function MudaeSorterPage() {
         className={`pointer-events-none absolute inset-0 bg-gradient-to-br from-emerald-950 via-slate-950 to-black transition-opacity duration-700 ${isTradeMode ? 'opacity-100' : 'opacity-0'}`}
       ></div>
       <div className="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-10 sm:px-6 sm:py-16 md:px-10 lg:px-16">
-        <div className="flex flex-col gap-3">
-          <h1 className="text-3xl font-bold text-slate-200 sm:text-4xl">Mudae Sorter</h1>
-          <p className="max-w-2xl text-sm text-slate-400">
-            Organize your Mudae collection, select characters for trades or divorces, and export commands for Discord.
-          </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-3">
+            <h1 className="text-3xl font-bold text-slate-200 sm:text-4xl">Mudae Sorter</h1>
+            <p className="max-w-2xl text-sm text-slate-400">
+              Organize your Mudae collection, select characters for trades or divorces, and export commands for Discord.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 self-end">
+            <button
+              type="button"
+              onClick={() => setIsChangelogOpen(true)}
+              className="rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+            >
+              Changelog
+            </button>
+            <span className="rounded-lg border border-slate-800 px-3 py-2 text-xs font-mono text-slate-400">
+              v{packageInfo.version}
+            </span>
+          </div>
         </div>
+
+        {isChangelogOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="changelog-title"
+              className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 id="changelog-title" className="text-lg font-bold text-slate-100">What&apos;s new in v{packageInfo.version}</h2>
+                  <p className="mt-1 text-xs text-slate-400">Latest changes</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsChangelogOpen(false)}
+                  aria-label="Close changelog"
+                  className="rounded-md px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  ×
+                </button>
+              </div>
+              <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
+                <li>Generate and copy trade commands for each side of local and online trades.</li>
+                <li>New Kakera entries appear at the top of the collection.</li>
+                <li>Added this changelog and the app version display.</li>
+              </ul>
+            </section>
+          </div>
+        )}
 
         <div className="mt-6 flex flex-wrap gap-2 border-b border-slate-800 pb-4">
           <button
@@ -807,6 +908,7 @@ export default function MudaeSorterPage() {
                   <h3 className="text-xs font-bold uppercase tracking-wider text-teal-300">
                     You Give (Offering): {offeredCardIds.length} cards — Total: {totalOfferingKa.toLocaleString()} ka <span className={offeringDiffColor}>{offeringDiffText}</span>
                   </h3>
+                  <TradeCommandControl names={getTradeCommandNames(offeredCardIds, collectionA)} />
                   <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 min-h-[120px]">
                     {offeredCardIds.length === 0 ? (
                       <div className="col-span-full flex items-center justify-center text-xs text-slate-500 italic py-6 border border-dashed border-slate-800 rounded-lg">
@@ -860,6 +962,7 @@ export default function MudaeSorterPage() {
                   <h3 className="text-xs font-bold uppercase tracking-wider text-purple-300">
                     You Receive (Requesting): {requestedCardIds.length} cards — Total: {totalRequestingKa.toLocaleString()} ka <span className={requestingDiffColor}>{requestingDiffText}</span>
                   </h3>
+                  <TradeCommandControl names={getTradeCommandNames(requestedCardIds, collectionB)} />
                   <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 min-h-[120px]">
                     {requestedCardIds.length === 0 ? (
                       <div className="col-span-full flex items-center justify-center text-xs text-slate-500 italic py-6 border border-dashed border-slate-800 rounded-lg">
@@ -1225,6 +1328,7 @@ export default function MudaeSorterPage() {
                     <h3 className="text-xs font-bold uppercase tracking-wider text-teal-300">
                       You Give (Offering): {myOnlineSelectedIds.length} cards — Total: {myOnlineTotalKa.toLocaleString()} ka <span className={onlineMyDiffColor}>{onlineMyDiffText}</span>
                     </h3>
+                    <TradeCommandControl names={getTradeCommandNames(myOnlineSelectedIds, myOnlineCollection)} />
                     <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 min-h-[120px]">
                       {myOnlineSelectedIds.length === 0 ? (
                         <div className="col-span-full flex items-center justify-center text-xs text-slate-500 italic py-6 border border-dashed border-slate-800 rounded-lg">
@@ -1273,6 +1377,7 @@ export default function MudaeSorterPage() {
                     <h3 className="text-xs font-bold uppercase tracking-wider text-purple-300">
                       Partner Gives (Requesting): {partnerOnlineSelectedIds.length} cards — Total: {partnerOnlineTotalKa.toLocaleString()} ka <span className={onlinePartnerDiffColor}>{onlinePartnerDiffText}</span>
                     </h3>
+                    <TradeCommandControl names={getTradeCommandNames(partnerOnlineSelectedIds, partnerOnlineCollection)} />
                     <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 min-h-[120px]">
                       {partnerOnlineSelectedIds.length === 0 ? (
                         <div className="col-span-full flex items-center justify-center text-xs text-slate-500 italic py-6 border border-dashed border-slate-800 rounded-lg">
