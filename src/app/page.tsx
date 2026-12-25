@@ -776,14 +776,14 @@ export default function MudaeSorterPage() {
             onClick={() => setActiveTab('trade')}
             className={`rounded-lg px-4 py-2 text-xs font-semibold uppercase tracking-wider transition ${activeTab === 'trade' ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/40' : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'}`}
           >
-            🤝 Local Trade Zone
+            Local Trade Zone
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('online')}
             className={`rounded-lg px-4 py-2 text-xs font-semibold uppercase tracking-wider transition ${activeTab === 'online' ? 'bg-indigo-400/20 text-indigo-300 border border-indigo-400/40' : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'}`}
           >
-            🌐 Online Trade Zone
+            Online Trade Zone
           </button>
         </div>
 
