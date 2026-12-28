@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -134,6 +134,61 @@ function createWindow(appUrl) {
 let staticServer;
 let mainWindow;
 
+function isSavedCollections(value) {
+  return Array.isArray(value) && value.every((collection) => (
+    collection
+    && typeof collection.id === 'string'
+    && typeof collection.name === 'string'
+    && typeof collection.rawInput === 'string'
+    && Array.isArray(collection.entries)
+    && collection.entries.every((entry) => (
+      entry
+      && typeof entry.id === 'string'
+      && typeof entry.name === 'string'
+      && (entry.imageUrl === undefined || typeof entry.imageUrl === 'string')
+      && (entry.kakera === undefined || typeof entry.kakera === 'string')
+      && (entry.claimRank === undefined || typeof entry.claimRank === 'string')
+    ))
+  ));
+}
+
+function registerCollectionsStore(appUrl) {
+  const getStorePath = () => path.join(app.getPath('userData'), 'saved-collections.json');
+  const assertTrustedSender = (event) => {
+    if (event.sender !== mainWindow?.webContents || !event.senderFrame?.url.startsWith(appUrl)) {
+      throw new Error('Saved collections are only available to the app window.');
+    }
+  };
+
+  ipcMain.handle('collections:load', async (event) => {
+    assertTrustedSender(event);
+    let contents;
+    try {
+      contents = await fs.promises.readFile(getStorePath(), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+
+    const collections = JSON.parse(contents);
+    if (!isSavedCollections(collections)) {
+      throw new Error('Saved collection data is invalid.');
+    }
+    return collections;
+  });
+
+  ipcMain.handle('collections:save', async (event, collections) => {
+    assertTrustedSender(event);
+    if (!isSavedCollections(collections)) {
+      throw new Error('Cannot save invalid collection data.');
+    }
+    const storePath = getStorePath();
+    const temporaryPath = `${storePath}.${process.pid}.tmp`;
+    await fs.promises.writeFile(temporaryPath, JSON.stringify(collections), 'utf8');
+    await fs.promises.rename(temporaryPath, storePath);
+  });
+}
+
 function showUpdateDialog(options) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     return dialog.showMessageBox(mainWindow, options);
@@ -226,6 +281,7 @@ app.whenReady().then(async () => {
   }
 
   mainWindow = createWindow(appUrl);
+  registerCollectionsStore(appUrl);
   setupAutoUpdates();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

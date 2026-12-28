@@ -11,7 +11,67 @@ type SorterEntry = {
   claimRank?: string;
 };
 
+type SavedCollection = {
+  id: string;
+  name: string;
+  rawInput: string;
+  entries: SorterEntry[];
+};
+
+declare global {
+  interface Window {
+    mudaeStore?: {
+      loadCollections: () => Promise<SavedCollection[]>;
+      saveCollections: (collections: SavedCollection[]) => Promise<void>;
+    };
+  }
+}
+
 const allowedImageHosts = new Set(['mudae.net', 'cdn.imgchest.com']);
+
+function isSavedCollection(value: unknown): value is SavedCollection {
+  if (!value || typeof value !== 'object') return false;
+  const collection = value as Record<string, unknown>;
+  if (
+    typeof collection.id !== 'string'
+    || typeof collection.name !== 'string'
+    || typeof collection.rawInput !== 'string'
+    || !Array.isArray(collection.entries)
+  ) {
+    return false;
+  }
+
+  return collection.entries.every((entry: unknown) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const savedEntry = entry as Record<string, unknown>;
+    return typeof savedEntry.id === 'string'
+      && typeof savedEntry.name === 'string'
+      && (savedEntry.imageUrl === undefined || typeof savedEntry.imageUrl === 'string')
+      && (savedEntry.kakera === undefined || typeof savedEntry.kakera === 'string')
+      && (savedEntry.claimRank === undefined || typeof savedEntry.claimRank === 'string');
+  });
+}
+
+async function loadSavedCollections(): Promise<SavedCollection[]> {
+  if (window.mudaeStore) return window.mudaeStore.loadCollections();
+
+  const stored = localStorage.getItem('mudae-saved-collections');
+  if (!stored) return [];
+  const parsed: unknown = JSON.parse(stored);
+  if (!Array.isArray(parsed) || !parsed.every(isSavedCollection)) {
+    throw new Error('Saved collection data is invalid.');
+  }
+  return parsed;
+}
+
+async function persistSavedCollections(collections: SavedCollection[]) {
+  if (window.mudaeStore) {
+    await window.mudaeStore.saveCollections(collections);
+    return;
+  }
+
+  localStorage.setItem('mudae-saved-collections', JSON.stringify(collections));
+}
 
 function getTradeCommandNames(selectedIds: string[], collection: SorterEntry[]) {
   return selectedIds.flatMap((id) => {
@@ -70,6 +130,11 @@ function TradeCommandControl({ names }: { names: string[] }) {
 export default function MudaeSorterPage() {
   const [rawInput, setRawInput] = useState('');
   const [entries, setEntries] = useState<SorterEntry[]>([]);
+  const [savedCollections, setSavedCollections] = useState<SavedCollection[]>([]);
+  const [activeSavedCollectionId, setActiveSavedCollectionId] = useState<string | null>(null);
+  const [isCollectionsMenuOpen, setIsCollectionsMenuOpen] = useState(false);
+  const [isCollectionStoreReady, setIsCollectionStoreReady] = useState(false);
+  const [collectionStoreError, setCollectionStoreError] = useState('');
   const [useCompactGrid, setUseCompactGrid] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
@@ -80,6 +145,7 @@ export default function MudaeSorterPage() {
   const [mmkrCopyLabel, setMmkrCopyLabel] = useState('Copy $mmkr-a+i-s');
   const [isDivorceMode, setIsDivorceMode] = useState(false);
   const [selectedForDivorce, setSelectedForDivorce] = useState<string[]>([]);
+  const [removeDivorcedFromCollection, setRemoveDivorcedFromCollection] = useState(false);
   const [isTradeMode, setIsTradeMode] = useState(false);
   const [selectedForTrade, setSelectedForTrade] = useState<string[]>([]);
 
@@ -112,6 +178,34 @@ export default function MudaeSorterPage() {
 
   const [partnerOnlineCollection, setPartnerOnlineCollection] = useState<SorterEntry[]>([]);
   const [partnerOnlineSelectedIds, setPartnerOnlineSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    loadSavedCollections()
+      .then((collections) => {
+        if (!isCancelled) setSavedCollections(collections);
+      })
+      .catch((error: unknown) => {
+        if (!isCancelled) {
+          setCollectionStoreError(`Could not load saved collections: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) setIsCollectionStoreReady(true);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
+
+  const activeSavedCollection = savedCollections.find((collection) => collection.id === activeSavedCollectionId);
+  const hasUnsavedCollection = activeSavedCollection
+    ? JSON.stringify({ rawInput, entries }) !== JSON.stringify({
+      rawInput: activeSavedCollection.rawInput,
+      entries: activeSavedCollection.entries,
+    })
+    : Boolean(rawInput.trim() || entries.length);
 
   const handleAddCustomKaA = () => {
     const kaNum = parseInt(customKaA.replace(/,/g, ''), 10);
@@ -533,6 +627,62 @@ export default function MudaeSorterPage() {
     return parseEntries(rawInput);
   }, [rawInput]);
 
+  const handleSaveCollection = async () => {
+    if (!entries.length || !isCollectionStoreReady) return;
+    const suggestedName = activeSavedCollection?.name ?? '';
+    const requestedName = window.prompt('Name this collection:', suggestedName);
+    if (requestedName === null) return;
+    const name = requestedName.trim();
+    if (!name) {
+      setCollectionStoreError('Enter a collection name before saving.');
+      return;
+    }
+
+    const existing = savedCollections.find((collection) => collection.name.toLowerCase() === name.toLowerCase());
+    if (existing && existing.id !== activeSavedCollectionId && !window.confirm(`A collection named "${name}" already exists. Replace it?`)) {
+      return;
+    }
+
+    const collection: SavedCollection = {
+      id: existing?.id ?? activeSavedCollectionId ?? `collection-${Date.now()}-${Math.random()}`,
+      name,
+      rawInput,
+      entries: [...entries],
+    };
+    const nextCollections = [
+      ...savedCollections.filter((saved) => saved.id !== collection.id),
+      collection,
+    ];
+
+    try {
+      await persistSavedCollections(nextCollections);
+      setSavedCollections(nextCollections);
+      setActiveSavedCollectionId(collection.id);
+      setCollectionStoreError('');
+      setIsCollectionsMenuOpen(false);
+    } catch (error) {
+      setCollectionStoreError(`Could not save collection: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleOpenSavedCollection = (collection: SavedCollection) => {
+    if (hasUnsavedCollection && !window.confirm(`Opening "${collection.name}" will discard the current unsaved collection and pasted input. Continue?`)) {
+      return;
+    }
+
+    setRawInput(collection.rawInput);
+    setEntries([...collection.entries]);
+    setActiveSavedCollectionId(collection.id);
+    setIsDivorceMode(false);
+    setSelectedForDivorce([]);
+    setIsTradeMode(false);
+    setSelectedForTrade([]);
+    setSplitOutputs([]);
+    setExportOutput('');
+    setCollectionStoreError('');
+    setIsCollectionsMenuOpen(false);
+  };
+
   const hasLoaded = entries.length > 0;
   const exportCommand = useMemo(() => {
     if (!entries.length) return '';
@@ -563,7 +713,11 @@ export default function MudaeSorterPage() {
   };
 
   const handleApply = () => {
+    if (entries.length && hasUnsavedCollection && !window.confirm('Loading this collection will replace your current unsaved collection. Continue?')) {
+      return;
+    }
     setEntries(parsedPreview);
+    setActiveSavedCollectionId(null);
     setIsDivorceMode(false);
     setSelectedForDivorce([]);
     setIsTradeMode(false);
@@ -735,6 +889,15 @@ export default function MudaeSorterPage() {
 
     setExportOutput(`$divorce ${selectedNames.join(' $ ')}`);
     setCopyLabel('Copy');
+    setSplitOutputs([]);
+    if (removeDivorcedFromCollection) {
+      const selectedIds = new Set(selectedForDivorce);
+      const remainingEntries = entries.filter((entry) => !selectedIds.has(entry.id));
+      setEntries(remainingEntries);
+      setRawInput(remainingEntries.map((entry) => (
+        `${entry.claimRank ? `#${entry.claimRank} - ` : ''}${entry.name}${entry.kakera ? ` ${entry.kakera} ka` : ''}${entry.imageUrl ? ` - ${entry.imageUrl}` : ''}`
+      )).join('\n'));
+    }
     setIsDivorceMode(false);
     setSelectedForDivorce([]);
   };
@@ -856,9 +1019,8 @@ export default function MudaeSorterPage() {
                 </button>
               </div>
               <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
-                <li>Generate and copy trade commands for each side of local and online trades.</li>
-                <li>New Kakera entries appear at the top of the collection.</li>
-                <li>Added this changelog and the app version display.</li>
+                <li>Save and reopen sorter collections, with a warning before unsaved work is replaced.</li>
+                <li>Optionally remove divorced cards from the loaded collection.</li>
               </ul>
             </section>
           </div>
@@ -1574,6 +1736,46 @@ Saber - https://mudae.net/uploads/...`}
                 onChange={(event) => setRawInput(event.target.value)}
               />
               <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+                <div className="relative">
+                  <button
+                    className="min-h-11 w-full rounded-lg border border-slate-200/20 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-300 transition hover:border-slate-200/40 disabled:opacity-50 sm:min-h-9 sm:w-auto sm:rounded-full sm:px-4"
+                    type="button"
+                    aria-expanded={isCollectionsMenuOpen}
+                    aria-haspopup="menu"
+                    disabled={!isCollectionStoreReady}
+                    onClick={() => setIsCollectionsMenuOpen((open) => !open)}
+                  >
+                    Collections
+                  </button>
+                  {isCollectionsMenuOpen && (
+                    <div role="menu" className="absolute left-0 top-full z-30 mt-2 w-64 rounded-lg border border-slate-700 bg-slate-950 p-2 shadow-xl">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleSaveCollection}
+                        disabled={!entries.length}
+                        className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold text-teal-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Save current collection...
+                      </button>
+                      <div className="my-1 border-t border-slate-800" />
+                      {savedCollections.length ? savedCollections.map((collection) => (
+                        <button
+                          key={collection.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleOpenSavedCollection(collection)}
+                          className={`w-full truncate rounded-md px-3 py-2 text-left text-xs hover:bg-slate-800 ${collection.id === activeSavedCollectionId ? 'text-teal-200' : 'text-slate-300'}`}
+                          title={`Open ${collection.name}`}
+                        >
+                          {collection.name}
+                        </button>
+                      )) : (
+                        <p className="px-3 py-2 text-xs text-slate-500">No saved collections yet.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <button
                   className="min-h-11 w-full rounded-lg bg-teal-400/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-teal-200 transition hover:bg-teal-400/20 disabled:opacity-50 sm:min-h-9 sm:w-auto sm:rounded-full sm:px-4"
                   type="button"
@@ -1605,6 +1807,9 @@ Saber - https://mudae.net/uploads/...`}
                 {parsedPreview.length ? `${parsedPreview.length} cards ready` : 'Paste your list to preview'}
               </span>
             </div>
+            {collectionStoreError && (
+              <p role="alert" className="text-xs text-rose-300">{collectionStoreError}</p>
+            )}
           </div>
         </section>
 
@@ -1661,6 +1866,15 @@ Saber - https://mudae.net/uploads/...`}
               {isDivorceMode && (
                 <>
                   <span className="text-xs text-purple-200">{selectedForDivorce.length} selected</span>
+                  <label className="flex min-h-11 items-center gap-2 text-xs text-slate-300 sm:min-h-9">
+                    <input
+                      type="checkbox"
+                      checked={removeDivorcedFromCollection}
+                      onChange={(event) => setRemoveDivorcedFromCollection(event.target.checked)}
+                      className="h-4 w-4 accent-purple-400"
+                    />
+                    Remove divorced cards from collection
+                  </label>
                   <button
                     type="button"
                     onClick={handleFinalizeDivorce}
