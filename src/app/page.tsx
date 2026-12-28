@@ -18,6 +18,10 @@ type SavedCollection = {
   entries: SorterEntry[];
 };
 
+type PendingCollectionAction =
+  | { kind: 'open-saved'; collectionId: string; name: string }
+  | { kind: 'load-pasted' };
+
 declare global {
   interface Window {
     mudaeStore?: {
@@ -133,6 +137,10 @@ export default function MudaeSorterPage() {
   const [savedCollections, setSavedCollections] = useState<SavedCollection[]>([]);
   const [activeSavedCollectionId, setActiveSavedCollectionId] = useState<string | null>(null);
   const [isCollectionsMenuOpen, setIsCollectionsMenuOpen] = useState(false);
+  const [isCollectionNameFormOpen, setIsCollectionNameFormOpen] = useState(false);
+  const [collectionNameInput, setCollectionNameInput] = useState('');
+  const [pendingCollectionOverwriteId, setPendingCollectionOverwriteId] = useState<string | null>(null);
+  const [pendingCollectionAction, setPendingCollectionAction] = useState<PendingCollectionAction | null>(null);
   const [isCollectionStoreReady, setIsCollectionStoreReady] = useState(false);
   const [collectionStoreError, setCollectionStoreError] = useState('');
   const [useCompactGrid, setUseCompactGrid] = useState(false);
@@ -627,22 +635,7 @@ export default function MudaeSorterPage() {
     return parseEntries(rawInput);
   }, [rawInput]);
 
-  const handleSaveCollection = async () => {
-    if (!entries.length || !isCollectionStoreReady) return;
-    const suggestedName = activeSavedCollection?.name ?? '';
-    const requestedName = window.prompt('Name this collection:', suggestedName);
-    if (requestedName === null) return;
-    const name = requestedName.trim();
-    if (!name) {
-      setCollectionStoreError('Enter a collection name before saving.');
-      return;
-    }
-
-    const existing = savedCollections.find((collection) => collection.name.toLowerCase() === name.toLowerCase());
-    if (existing && existing.id !== activeSavedCollectionId && !window.confirm(`A collection named "${name}" already exists. Replace it?`)) {
-      return;
-    }
-
+  const persistCollection = async (name: string, existing?: SavedCollection) => {
     const collection: SavedCollection = {
       id: existing?.id ?? activeSavedCollectionId ?? `collection-${Date.now()}-${Math.random()}`,
       name,
@@ -660,16 +653,31 @@ export default function MudaeSorterPage() {
       setActiveSavedCollectionId(collection.id);
       setCollectionStoreError('');
       setIsCollectionsMenuOpen(false);
+      setIsCollectionNameFormOpen(false);
+      setPendingCollectionOverwriteId(null);
     } catch (error) {
       setCollectionStoreError(`Could not save collection: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
-  const handleOpenSavedCollection = (collection: SavedCollection) => {
-    if (hasUnsavedCollection && !window.confirm(`Opening "${collection.name}" will discard the current unsaved collection and pasted input. Continue?`)) {
+  const handleSaveCollection = async () => {
+    if (!entries.length || !isCollectionStoreReady) return;
+    const name = collectionNameInput.trim();
+    if (!name) {
+      setCollectionStoreError('Enter a collection name before saving.');
       return;
     }
 
+    const existing = savedCollections.find((collection) => collection.name.toLowerCase() === name.toLowerCase());
+    if (existing && existing.id !== activeSavedCollectionId && existing.id !== pendingCollectionOverwriteId) {
+      setPendingCollectionOverwriteId(existing.id);
+      return;
+    }
+
+    await persistCollection(name, existing);
+  };
+
+  const openSavedCollection = (collection: SavedCollection) => {
     setRawInput(collection.rawInput);
     setEntries([...collection.entries]);
     setActiveSavedCollectionId(collection.id);
@@ -681,6 +689,39 @@ export default function MudaeSorterPage() {
     setExportOutput('');
     setCollectionStoreError('');
     setIsCollectionsMenuOpen(false);
+  };
+
+  const handleOpenSavedCollection = (collection: SavedCollection) => {
+    if (hasUnsavedCollection) {
+      setPendingCollectionAction({ kind: 'open-saved', collectionId: collection.id, name: collection.name });
+      return;
+    }
+    openSavedCollection(collection);
+  };
+
+  const handleConfirmCollectionAction = () => {
+    if (!pendingCollectionAction) return;
+    if (pendingCollectionAction.kind === 'open-saved') {
+      const collection = savedCollections.find((saved) => saved.id === pendingCollectionAction.collectionId);
+      if (collection) openSavedCollection(collection);
+    } else {
+      setEntries(parsedPreview);
+      setActiveSavedCollectionId(null);
+      setIsDivorceMode(false);
+      setSelectedForDivorce([]);
+      setIsTradeMode(false);
+      setSelectedForTrade([]);
+      setSplitOutputs([]);
+      setExportOutput('');
+    }
+    setPendingCollectionAction(null);
+  };
+
+  const handleConfirmCollectionOverwrite = async () => {
+    const existing = savedCollections.find((collection) => collection.id === pendingCollectionOverwriteId);
+    const name = collectionNameInput.trim();
+    if (!existing || !name) return;
+    await persistCollection(name, existing);
   };
 
   const hasLoaded = entries.length > 0;
@@ -713,7 +754,8 @@ export default function MudaeSorterPage() {
   };
 
   const handleApply = () => {
-    if (entries.length && hasUnsavedCollection && !window.confirm('Loading this collection will replace your current unsaved collection. Continue?')) {
+    if (entries.length && hasUnsavedCollection) {
+      setPendingCollectionAction({ kind: 'load-pasted' });
       return;
     }
     setEntries(parsedPreview);
@@ -1021,7 +1063,42 @@ export default function MudaeSorterPage() {
               <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
                 <li>Save and reopen sorter collections, with a warning before unsaved work is replaced.</li>
                 <li>Optionally remove divorced cards from the loaded collection.</li>
+                <li>Fixed the collection save flow in the Electron app.</li>
               </ul>
+            </section>
+          </div>
+        )}
+
+        {pendingCollectionAction && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="collection-warning-title"
+              className="w-full max-w-md rounded-xl border border-amber-500/30 bg-slate-950 p-5 shadow-2xl"
+            >
+              <h2 id="collection-warning-title" className="text-lg font-bold text-slate-100">Unsaved collection</h2>
+              <p className="mt-2 text-sm text-slate-300">
+                {pendingCollectionAction.kind === 'open-saved'
+                  ? `Opening "${pendingCollectionAction.name}" will discard the current unsaved collection and pasted input.`
+                  : 'Loading this collection will replace your current unsaved collection.'}
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingCollectionAction(null)}
+                  className="min-h-10 rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmCollectionAction}
+                  className="min-h-10 rounded-lg bg-amber-400/20 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-400/30"
+                >
+                  Replace collection
+                </button>
+              </div>
             </section>
           </div>
         )}
@@ -1749,15 +1826,71 @@ Saber - https://mudae.net/uploads/...`}
                   </button>
                   {isCollectionsMenuOpen && (
                     <div role="menu" className="absolute left-0 top-full z-30 mt-2 w-64 rounded-lg border border-slate-700 bg-slate-950 p-2 shadow-xl">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={handleSaveCollection}
-                        disabled={!entries.length}
-                        className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold text-teal-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Save current collection...
-                      </button>
+                      {!isCollectionNameFormOpen ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setCollectionNameInput(activeSavedCollection?.name ?? '');
+                            setPendingCollectionOverwriteId(null);
+                            setCollectionStoreError('');
+                            setIsCollectionNameFormOpen(true);
+                          }}
+                          disabled={!entries.length}
+                          className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold text-teal-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Save current collection...
+                        </button>
+                      ) : (
+                        <div className="space-y-2 p-2">
+                          <label htmlFor="saved-collection-name" className="block text-xs font-semibold text-slate-300">
+                            Collection name
+                          </label>
+                          <input
+                            id="saved-collection-name"
+                            autoFocus
+                            value={collectionNameInput}
+                            onChange={(event) => {
+                              setCollectionNameInput(event.target.value);
+                              setPendingCollectionOverwriteId(null);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                if (pendingCollectionOverwriteId) {
+                                  void handleConfirmCollectionOverwrite();
+                                } else {
+                                  void handleSaveCollection();
+                                }
+                              }
+                            }}
+                            placeholder="Name this collection"
+                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
+                          />
+                          {pendingCollectionOverwriteId && (
+                            <p className="text-xs text-amber-200">A collection with this name exists. Replace it?</p>
+                          )}
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsCollectionNameFormOpen(false);
+                                setPendingCollectionOverwriteId(null);
+                              }}
+                              className="rounded-md px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={pendingCollectionOverwriteId ? handleConfirmCollectionOverwrite : handleSaveCollection}
+                              className="rounded-md bg-teal-400/20 px-3 py-1.5 text-xs font-semibold text-teal-100 hover:bg-teal-400/30"
+                            >
+                              {pendingCollectionOverwriteId ? 'Replace' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <div className="my-1 border-t border-slate-800" />
                       {savedCollections.length ? savedCollections.map((collection) => (
                         <button

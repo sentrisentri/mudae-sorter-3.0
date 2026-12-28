@@ -39,7 +39,7 @@ In Android Studio, build or run the `android` project on an emulator or connecte
 
 The Electron desktop app serves the static web build locally. Run `npm run electron:dev` for development, `npm run electron:build` for the unpacked Windows app, or `npm run electron:installer` to create the Windows setup executable in `electron-installer/`.
 
-Packaged Windows apps check GitHub Releases for updates at startup and every four hours. When an update is available, the app asks before downloading it, then offers to restart and install it. To publish an update, bump the version in `package.json`, commit and push the change to `main`, then push a matching version tag (for example, `v0.1.6`). The `Release Windows desktop app` GitHub Actions workflow builds the installer and publishes it with the update metadata. Run `npm run electron:package-release` to build those release assets locally.
+Packaged Windows apps check GitHub Releases for updates at startup and every four hours. When an update is available, the app asks before downloading it, then offers to restart and install it. To publish an update, bump the version in `package.json`, commit and push the change to `main`, then push a matching version tag (for example, `v0.1.7`). The `Release Windows desktop app` GitHub Actions workflow builds the installer and publishes it with the update metadata. Run `npm run electron:package-release` to build those release assets locally.
 
 Saved sorter collections use browser storage on the web and the app's user data folder in the Electron desktop app.
 
