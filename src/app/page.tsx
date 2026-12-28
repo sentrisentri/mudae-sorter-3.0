@@ -20,6 +20,7 @@ type SavedCollection = {
 
 type PendingCollectionAction =
   | { kind: 'open-saved'; collectionId: string; name: string }
+  | { kind: 'delete-saved'; collectionId: string; name: string }
   | { kind: 'load-pasted' };
 
 declare global {
@@ -139,6 +140,8 @@ export default function MudaeSorterPage() {
   const [isCollectionsMenuOpen, setIsCollectionsMenuOpen] = useState(false);
   const [isCollectionNameFormOpen, setIsCollectionNameFormOpen] = useState(false);
   const [collectionNameInput, setCollectionNameInput] = useState('');
+  const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
+  const [editingCollectionName, setEditingCollectionName] = useState('');
   const [pendingCollectionOverwriteId, setPendingCollectionOverwriteId] = useState<string | null>(null);
   const [pendingCollectionAction, setPendingCollectionAction] = useState<PendingCollectionAction | null>(null);
   const [isCollectionStoreReady, setIsCollectionStoreReady] = useState(false);
@@ -699,11 +702,54 @@ export default function MudaeSorterPage() {
     openSavedCollection(collection);
   };
 
-  const handleConfirmCollectionAction = () => {
+  const handleRenameSavedCollection = async (collectionId: string) => {
+    const name = editingCollectionName.trim();
+    if (!name) {
+      setCollectionStoreError('Enter a collection name before saving.');
+      return;
+    }
+
+    const duplicate = savedCollections.find((collection) => (
+      collection.id !== collectionId && collection.name.toLowerCase() === name.toLowerCase()
+    ));
+    if (duplicate) {
+      setCollectionStoreError(`A collection named "${name}" already exists.`);
+      return;
+    }
+
+    const nextCollections = savedCollections.map((collection) => (
+      collection.id === collectionId ? { ...collection, name } : collection
+    ));
+    try {
+      await persistSavedCollections(nextCollections);
+      setSavedCollections(nextCollections);
+      setEditingCollectionId(null);
+      setEditingCollectionName('');
+      setCollectionStoreError('');
+    } catch (error) {
+      setCollectionStoreError(`Could not rename collection: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleConfirmDeleteSavedCollection = async (collectionId: string) => {
+    const nextCollections = savedCollections.filter((collection) => collection.id !== collectionId);
+    try {
+      await persistSavedCollections(nextCollections);
+      setSavedCollections(nextCollections);
+      if (activeSavedCollectionId === collectionId) setActiveSavedCollectionId(null);
+      setCollectionStoreError('');
+    } catch (error) {
+      setCollectionStoreError(`Could not delete collection: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleConfirmCollectionAction = async () => {
     if (!pendingCollectionAction) return;
     if (pendingCollectionAction.kind === 'open-saved') {
       const collection = savedCollections.find((saved) => saved.id === pendingCollectionAction.collectionId);
       if (collection) openSavedCollection(collection);
+    } else if (pendingCollectionAction.kind === 'delete-saved') {
+      await handleConfirmDeleteSavedCollection(pendingCollectionAction.collectionId);
     } else {
       setEntries(parsedPreview);
       setActiveSavedCollectionId(null);
@@ -1062,6 +1108,7 @@ export default function MudaeSorterPage() {
               </div>
               <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
                 <li>Save and reopen sorter collections, with a warning before unsaved work is replaced.</li>
+                <li>Edit saved collection names or delete saved collections.</li>
                 <li>Optionally remove divorced cards from the loaded collection.</li>
                 <li>Fixed the collection save flow in the Electron app.</li>
               </ul>
@@ -1077,11 +1124,15 @@ export default function MudaeSorterPage() {
               aria-labelledby="collection-warning-title"
               className="w-full max-w-md rounded-xl border border-amber-500/30 bg-slate-950 p-5 shadow-2xl"
             >
-              <h2 id="collection-warning-title" className="text-lg font-bold text-slate-100">Unsaved collection</h2>
+              <h2 id="collection-warning-title" className="text-lg font-bold text-slate-100">
+                {pendingCollectionAction.kind === 'delete-saved' ? 'Delete saved collection?' : 'Unsaved collection'}
+              </h2>
               <p className="mt-2 text-sm text-slate-300">
                 {pendingCollectionAction.kind === 'open-saved'
                   ? `Opening "${pendingCollectionAction.name}" will discard the current unsaved collection and pasted input.`
-                  : 'Loading this collection will replace your current unsaved collection.'}
+                  : pendingCollectionAction.kind === 'delete-saved'
+                    ? `Delete "${pendingCollectionAction.name}"? This cannot be undone.`
+                    : 'Loading this collection will replace your current unsaved collection.'}
               </p>
               <div className="mt-5 flex justify-end gap-2">
                 <button
@@ -1094,9 +1145,9 @@ export default function MudaeSorterPage() {
                 <button
                   type="button"
                   onClick={handleConfirmCollectionAction}
-                  className="min-h-10 rounded-lg bg-amber-400/20 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-400/30"
+                  className={`min-h-10 rounded-lg px-4 py-2 text-xs font-semibold ${pendingCollectionAction.kind === 'delete-saved' ? 'bg-rose-500/20 text-rose-100 hover:bg-rose-500/30' : 'bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'}`}
                 >
-                  Replace collection
+                  {pendingCollectionAction.kind === 'delete-saved' ? 'Delete collection' : 'Replace collection'}
                 </button>
               </div>
             </section>
@@ -1893,16 +1944,85 @@ Saber - https://mudae.net/uploads/...`}
                       )}
                       <div className="my-1 border-t border-slate-800" />
                       {savedCollections.length ? savedCollections.map((collection) => (
-                        <button
-                          key={collection.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleOpenSavedCollection(collection)}
-                          className={`w-full truncate rounded-md px-3 py-2 text-left text-xs hover:bg-slate-800 ${collection.id === activeSavedCollectionId ? 'text-teal-200' : 'text-slate-300'}`}
-                          title={`Open ${collection.name}`}
-                        >
-                          {collection.name}
-                        </button>
+                        <div key={collection.id} className="rounded-md">
+                          {editingCollectionId === collection.id ? (
+                            <div className="space-y-2 p-2">
+                              <input
+                                autoFocus
+                                aria-label={`New name for ${collection.name}`}
+                                value={editingCollectionName}
+                                onChange={(event) => setEditingCollectionName(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void handleRenameSavedCollection(collection.id);
+                                  } else if (event.key === 'Escape') {
+                                    setEditingCollectionId(null);
+                                    setEditingCollectionName('');
+                                  }
+                                }}
+                                className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCollectionId(null);
+                                    setEditingCollectionName('');
+                                  }}
+                                  className="rounded-md px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRenameSavedCollection(collection.id)}
+                                  className="rounded-md bg-teal-400/20 px-3 py-1.5 text-xs font-semibold text-teal-100 hover:bg-teal-400/30"
+                                >
+                                  Save name
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => handleOpenSavedCollection(collection)}
+                                className={`min-w-0 flex-1 truncate rounded-md px-2 py-2 text-left text-xs hover:bg-slate-800 ${collection.id === activeSavedCollectionId ? 'text-teal-200' : 'text-slate-300'}`}
+                                title={`Open ${collection.name}`}
+                              >
+                                {collection.name}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCollectionId(collection.id);
+                                  setEditingCollectionName(collection.name);
+                                  setCollectionStoreError('');
+                                }}
+                                aria-label={`Edit name for ${collection.name}`}
+                                title="Edit name"
+                                className="rounded-md px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-teal-200"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingCollectionAction({
+                                  kind: 'delete-saved',
+                                  collectionId: collection.id,
+                                  name: collection.name,
+                                })}
+                                aria-label={`Delete ${collection.name}`}
+                                title="Delete collection"
+                                className="rounded-md px-2 py-1.5 text-xs text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )) : (
                         <p className="px-3 py-2 text-xs text-slate-500">No saved collections yet.</p>
                       )}
