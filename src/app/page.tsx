@@ -29,6 +29,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function getKakeraTotal(cards: SorterEntry[]): number {
+  return cards.reduce((total, card) => {
+    const value = Number(card.kakera?.replace(/,/g, '') ?? 0);
+    return total + (Number.isFinite(value) && value > 0 ? value : 0);
+  }, 0);
+}
+
 type TradeParticipantPanelProps = {
   participant: TradeParticipant;
   participants: TradeParticipant[];
@@ -173,13 +180,22 @@ function TradeParticipantPanel({
 }
 
 function TradeTransferSummary({ participants }: { participants: TradeParticipant[] }) {
-  const transfersByGiver = participants.map((giver) => ({
-    giver,
-    recipientGroups: participants.flatMap((recipient) => {
+  const transfersByGiver = participants.map((giver) => {
+    const recipientGroups = participants.flatMap((recipient) => {
       const cards = giver.collection.filter((card) => giver.transfers[card.id] === recipient.id);
-      return cards.length > 0 ? [{ recipient, cards }] : [];
-    }),
-  }));
+      if (cards.length === 0) return [];
+      const kakeraTotal = getKakeraTotal(cards);
+      const reciprocalKakeraTotal = getKakeraTotal(
+        recipient.collection.filter((card) => recipient.transfers[card.id] === giver.id),
+      );
+      return [{ recipient, cards, kakeraTotal, kakeraDifference: kakeraTotal - reciprocalKakeraTotal }];
+    });
+    return {
+      giver,
+      recipientGroups,
+      kakeraTotal: recipientGroups.reduce((total, group) => total + group.kakeraTotal, 0),
+    };
+  });
   const transferCount = transfersByGiver.reduce(
     (count, group) => count + group.recipientGroups.reduce((groupCount, recipientGroup) => groupCount + recipientGroup.cards.length, 0),
     0,
@@ -188,49 +204,62 @@ function TradeTransferSummary({ participants }: { participants: TradeParticipant
     transfersByGiver.filter((_, index) => index % 2 === 0),
     transfersByGiver.filter((_, index) => index % 2 === 1),
   ];
-  const renderGiverGroup = ({ giver, recipientGroups }: (typeof transfersByGiver)[number]) => (
-    <section key={giver.id} className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-      <h3 className="mb-2 flex items-center justify-between gap-2 text-xs font-bold text-slate-200">
-        <span className="truncate">{giver.name} gives</span>
-        <span className="shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-          {recipientGroups.reduce((count, group) => count + group.cards.length, 0)}
-        </span>
-      </h3>
-      {recipientGroups.length === 0 ? (
-        <p className="text-[11px] text-slate-500">No cards assigned yet.</p>
-      ) : (
-        <div className="grid gap-2">
-          {recipientGroups.map(({ recipient, cards }) => (
-            <div key={recipient.id} className="min-w-0 rounded-md border border-slate-800 bg-slate-950/50 p-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="truncate text-[11px] font-semibold text-purple-300">To {recipient.name}</h4>
-                <TradeCommandControl names={getTradeCommandNames(cards.map((card) => card.id), giver.collection)} />
-              </div>
-              <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-5 lg:grid-cols-6">
-                {cards.map((card) => (
-                  <div key={card.id} className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/70">
-                    <div className="aspect-[2/3] w-full bg-slate-800">
-                      {card.imageUrl ? (
-                        <img src={getAllowedImageUrl(card.imageUrl)} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/90 to-yellow-950/70">
-                          <img src="/Kakera.webp" alt="" className="h-8 w-8 object-contain" />
-                        </div>
-                      )}
+  const renderGiverGroup = ({ giver, recipientGroups, kakeraTotal }: (typeof transfersByGiver)[number]) => {
+    return (
+      <section key={giver.id} className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+        <h3 className="mb-2 flex items-center justify-between gap-2 text-xs font-bold text-slate-200">
+          <span className="truncate">{giver.name} gives</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+              {recipientGroups.reduce((count, group) => count + group.cards.length, 0)} cards
+            </span>
+            <span className="rounded-full bg-amber-950/60 px-2 py-0.5 text-[10px] text-amber-200">
+              {kakeraTotal.toLocaleString()} ka
+            </span>
+          </span>
+        </h3>
+        {recipientGroups.length === 0 ? (
+          <p className="text-[11px] text-slate-500">No cards assigned yet.</p>
+        ) : (
+          <div className="grid gap-2">
+            {recipientGroups.map(({ recipient, cards, kakeraTotal: recipientKakeraTotal, kakeraDifference }) => (
+              <div key={recipient.id} className="min-w-0 rounded-md border border-slate-800 bg-slate-950/50 p-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4
+                    className="truncate text-[11px] font-semibold text-purple-300"
+                    title={`Difference vs ${recipient.name}'s cards to ${giver.name}`}
+                  >
+                    To {recipient.name} · {recipientKakeraTotal.toLocaleString()} ka (
+                    {kakeraDifference > 0 ? `+${kakeraDifference.toLocaleString()}` : kakeraDifference.toLocaleString()})
+                  </h4>
+                  <TradeCommandControl names={getTradeCommandNames(cards.map((card) => card.id), giver.collection)} />
+                </div>
+                <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-5 lg:grid-cols-6">
+                  {cards.map((card) => (
+                    <div key={card.id} className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/70">
+                      <div className="aspect-[2/3] w-full bg-slate-800">
+                        {card.imageUrl ? (
+                          <img src={getAllowedImageUrl(card.imageUrl)} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/90 to-yellow-950/70">
+                            <img src="/Kakera.webp" alt="" className="h-8 w-8 object-contain" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-1 text-[9px] text-slate-200">
+                        <div className="truncate" title={card.name}>{card.name}</div>
+                        {card.kakera && <div className="mt-0.5 truncate text-[8px] text-amber-300">{card.kakera} ka</div>}
+                      </div>
                     </div>
-                    <div className="p-1 text-[9px] text-slate-200">
-                      <div className="truncate" title={card.name}>{card.name}</div>
-                      {card.kakera && <div className="mt-0.5 truncate text-[8px] text-amber-300">{card.kakera} ka</div>}
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
@@ -1546,9 +1575,8 @@ export default function MudaeSorterPage() {
                 </button>
               </div>
               <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
-                <li>Added local and online group trades for up to four participants, with per-card recipient selection.</li>
-                <li>Added a separate trade command for each giver-to-recipient exchange and compact transfer card summaries.</li>
-                <li>Online Trade Zone in v0.1.9 is incompatible with older versions; all participants must update to v0.1.9.</li>
+                <li>Added per-person Kakera totals, per-recipient subtotals, and signed differences against reciprocal transfers.</li>
+                <li>Online group trades require v0.1.9 or later, and all participants must use the same app version.</li>
               </ul>
             </section>
           </div>
