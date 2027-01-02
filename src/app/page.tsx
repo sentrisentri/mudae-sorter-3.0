@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { DataConnection, Peer as PeerJS } from 'peerjs';
 import packageInfo from '../../package.json';
 
 type SorterEntry = {
@@ -10,6 +11,249 @@ type SorterEntry = {
   kakera?: string;
   claimRank?: string;
 };
+
+type TradeParticipant = {
+  id: string;
+  name: string;
+  input: string;
+  collection: SorterEntry[];
+  customKa: string;
+  transfers: Record<string, string>;
+};
+
+function createTradeParticipant(id: string, name: string): TradeParticipant {
+  return { id, name, input: '', collection: [], customKa: '', transfers: {} };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+type TradeParticipantPanelProps = {
+  participant: TradeParticipant;
+  participants: TradeParticipant[];
+  canEdit: boolean;
+  color: 'teal' | 'purple' | 'amber' | 'pink';
+  inputValue?: string;
+  parseEntries: (input: string) => SorterEntry[];
+  onNameChange: (name: string) => void;
+  onInputChange: (input: string) => void;
+  onLoad: () => void;
+  onCustomKaChange: (value: string) => void;
+  onAddKa: () => void;
+  onClear: () => void;
+  onToggleCard: (cardId: string) => void;
+  onRecipientChange: (cardId: string, recipientId: string) => void;
+};
+
+function TradeParticipantPanel({
+  participant,
+  participants,
+  canEdit,
+  color,
+  inputValue,
+  parseEntries,
+  onNameChange,
+  onInputChange,
+  onLoad,
+  onCustomKaChange,
+  onAddKa,
+  onClear,
+  onToggleCard,
+  onRecipientChange,
+}: TradeParticipantPanelProps) {
+  const collectionInput = inputValue ?? participant.input;
+  const accent = {
+    teal: 'text-teal-300 border-teal-500/30 focus:border-teal-400',
+    purple: 'text-purple-300 border-purple-500/30 focus:border-purple-400',
+    amber: 'text-amber-300 border-amber-500/30 focus:border-amber-400',
+    pink: 'text-pink-300 border-pink-500/30 focus:border-pink-400',
+  }[color];
+
+  return (
+    <section className={`rounded-xl border bg-slate-900/40 p-4 sm:p-5 ${accent.split(' ')[1]}`}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <label className={`text-sm font-bold uppercase tracking-widest ${accent.split(' ')[0]}`}>
+          <span className="sr-only">Participant name</span>
+          <input
+            aria-label={`${participant.name} name`}
+            value={participant.name}
+            onChange={(event) => onNameChange(event.target.value)}
+            disabled={!canEdit}
+            className={`w-full max-w-56 border-b border-transparent bg-transparent px-1 py-1 text-sm font-bold uppercase tracking-widest focus:outline-none disabled:opacity-100 ${accent.split(' ')[0]} ${accent.split(' ')[2]}`}
+          />
+        </label>
+        <p className="text-xs text-slate-400">
+          Select cards, then choose who receives each one.
+        </p>
+      </div>
+      {canEdit ? (
+        <>
+          <textarea
+            value={collectionInput}
+            onChange={(event) => onInputChange(event.target.value)}
+            rows={3}
+            placeholder="#401 - Character 321 ka - https://..."
+            className={`mt-4 w-full resize-y rounded-lg border bg-slate-950 p-3 font-mono text-xs text-slate-200 focus:outline-none ${accent.split(' ')[1]} ${accent.split(' ')[2]}`}
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={onLoad} className="min-h-10 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+              Load {parseEntries(collectionInput).length} cards
+            </button>
+            <input
+              aria-label={`Add Kakera for ${participant.name}`}
+              value={participant.customKa}
+              onChange={(event) => onCustomKaChange(event.target.value)}
+              placeholder="Pure ka"
+              className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:outline-none"
+            />
+            <button type="button" onClick={onAddKa} className="min-h-10 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20">
+              + Add Ka
+            </button>
+            <button type="button" onClick={onClear} className="min-h-10 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-400 hover:bg-slate-800">
+              Clear
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="mt-4 text-xs text-slate-400">{participant.collection.length} cards loaded · {Object.keys(participant.transfers).length} assigned to others</p>
+      )}
+      {participant.collection.length > 0 && (
+        <div className="mt-4 grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+          {participant.collection.map((card) => {
+            const recipientId = participant.transfers[card.id] ?? '';
+            const isAssigned = Boolean(recipientId);
+            return (
+              <div key={card.id} className={`overflow-hidden rounded-lg border bg-slate-950/70 ${isAssigned ? accent.split(' ')[1] : 'border-slate-800'}`}>
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => onToggleCard(card.id)}
+                  aria-pressed={isAssigned}
+                  className="flex w-full items-center gap-2 p-2 text-left disabled:cursor-default"
+                >
+                  <div className="flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded bg-slate-800">
+                    {card.imageUrl ? (
+                      <img src={getAllowedImageUrl(card.imageUrl)} alt={card.name} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                    ) : (
+                      <img src="/Kakera.webp" alt="Kakera" className="h-8 w-8 object-contain" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 text-[11px] text-slate-200">
+                    {card.claimRank && <div className="text-[9px] text-slate-400">Claim #{card.claimRank}</div>}
+                    {card.kakera && <div className="text-[9px] text-amber-200">{card.kakera} ka</div>}
+                    <div className="truncate font-medium" title={card.name}>{card.name}</div>
+                    {canEdit && <div className={`mt-1 text-[9px] font-bold uppercase ${isAssigned ? accent.split(' ')[0] : 'text-slate-500'}`}>{isAssigned ? 'Assigned · tap to remove' : 'Tap to assign'}</div>}
+                  </div>
+                </button>
+                {canEdit && isAssigned && (
+                  <div className="border-t border-slate-800 p-2">
+                    <label className="text-[9px] uppercase tracking-wide text-slate-400">
+                      Give to
+                      <select
+                        aria-label={`Recipient for ${card.name}`}
+                        value={recipientId}
+                        onChange={(event) => onRecipientChange(card.id, event.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+                      >
+                        {participants.filter((candidate) => candidate.id !== participant.id).map((candidate) => (
+                          <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function TradeTransferSummary({ participants }: { participants: TradeParticipant[] }) {
+  const transfersByGiver = participants.map((giver) => ({
+    giver,
+    recipientGroups: participants.flatMap((recipient) => {
+      const cards = giver.collection.filter((card) => giver.transfers[card.id] === recipient.id);
+      return cards.length > 0 ? [{ recipient, cards }] : [];
+    }),
+  }));
+  const transferCount = transfersByGiver.reduce(
+    (count, group) => count + group.recipientGroups.reduce((groupCount, recipientGroup) => groupCount + recipientGroup.cards.length, 0),
+    0,
+  );
+  const giverColumns = [
+    transfersByGiver.filter((_, index) => index % 2 === 0),
+    transfersByGiver.filter((_, index) => index % 2 === 1),
+  ];
+  const renderGiverGroup = ({ giver, recipientGroups }: (typeof transfersByGiver)[number]) => (
+    <section key={giver.id} className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+      <h3 className="mb-2 flex items-center justify-between gap-2 text-xs font-bold text-slate-200">
+        <span className="truncate">{giver.name} gives</span>
+        <span className="shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+          {recipientGroups.reduce((count, group) => count + group.cards.length, 0)}
+        </span>
+      </h3>
+      {recipientGroups.length === 0 ? (
+        <p className="text-[11px] text-slate-500">No cards assigned yet.</p>
+      ) : (
+        <div className="grid gap-2">
+          {recipientGroups.map(({ recipient, cards }) => (
+            <div key={recipient.id} className="min-w-0 rounded-md border border-slate-800 bg-slate-950/50 p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="truncate text-[11px] font-semibold text-purple-300">To {recipient.name}</h4>
+                <TradeCommandControl names={getTradeCommandNames(cards.map((card) => card.id), giver.collection)} />
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-5 lg:grid-cols-6">
+                {cards.map((card) => (
+                  <div key={card.id} className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/70">
+                    <div className="aspect-[2/3] w-full bg-slate-800">
+                      {card.imageUrl ? (
+                        <img src={getAllowedImageUrl(card.imageUrl)} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/90 to-yellow-950/70">
+                          <img src="/Kakera.webp" alt="" className="h-8 w-8 object-contain" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-1 text-[9px] text-slate-200">
+                      <div className="truncate" title={card.name}>{card.name}</div>
+                      {card.kakera && <div className="mt-0.5 truncate text-[8px] text-amber-300">{card.kakera} ka</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+      <h2 className="text-sm font-bold uppercase tracking-widest text-slate-200">Trade transfers</h2>
+      {transferCount === 0 ? (
+        <p className="mt-3 text-xs text-slate-500">Choose cards above to build the trade.</p>
+      ) : (
+        <>
+          <div className="mt-3 grid max-h-80 gap-3 overflow-y-auto sm:hidden">
+            {transfersByGiver.map(renderGiverGroup)}
+          </div>
+          <div className="mt-3 hidden max-h-80 grid-cols-2 items-start gap-3 overflow-y-auto sm:grid">
+            {giverColumns.map((column, index) => (
+              <div key={index} className="flex min-w-0 flex-col gap-3">
+                {column.map(renderGiverGroup)}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 type SavedCollection = {
   id: string;
@@ -33,6 +277,17 @@ declare global {
 }
 
 const allowedImageHosts = new Set(['mudae.net', 'cdn.imgchest.com']);
+
+function getAllowedImageUrl(imageUrl?: string) {
+  if (!imageUrl) return undefined;
+  try {
+    const parsedUrl = new URL(imageUrl);
+    if (!['http:', 'https:'].includes(parsedUrl.protocol) || !allowedImageHosts.has(parsedUrl.hostname)) return undefined;
+    return parsedUrl.toString();
+  } catch {
+    return undefined;
+  }
+}
 
 function isSavedCollection(value: unknown): value is SavedCollection {
   if (!value || typeof value !== 'object') return false;
@@ -81,7 +336,7 @@ async function persistSavedCollections(collections: SavedCollection[]) {
 function getTradeCommandNames(selectedIds: string[], collection: SorterEntry[]) {
   return selectedIds.flatMap((id) => {
     const card = collection.find((entry) => entry.id === id);
-    if (!card || card.id.startsWith('custom-ka-') || card.id.startsWith('online-ka-')) return [];
+    if (!card || card.id.startsWith('custom-ka-') || card.id.startsWith('online-ka-') || card.id.startsWith('pure-ka-')) return [];
     return [card.name];
   });
 }
@@ -167,6 +422,12 @@ export default function MudaeSorterPage() {
   const [tradeInputB, setTradeInputB] = useState('');
   const [collectionA, setCollectionA] = useState<SorterEntry[]>([]);
   const [collectionB, setCollectionB] = useState<SorterEntry[]>([]);
+  const [localTradeParticipants, setLocalTradeParticipants] = useState<TradeParticipant[]>([
+    createTradeParticipant('local-person-1', 'Person 1'),
+    createTradeParticipant('local-person-2', 'Person 2'),
+  ]);
+  const [onlineParticipants, setOnlineParticipants] = useState<TradeParticipant[]>([]);
+  const [onlineParticipantId, setOnlineParticipantId] = useState<string | null>(null);
   const [offeredCardIds, setOfferedCardIds] = useState<string[]>([]);
   const [requestedCardIds, setRequestedCardIds] = useState<string[]>([]);
   const [customKaA, setCustomKaA] = useState('');
@@ -175,12 +436,18 @@ export default function MudaeSorterPage() {
   // Online Trade Zone states & refs
   const [onlineRoomCode, setOnlineRoomCode] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [onlineDisplayName, setOnlineDisplayName] = useState('');
+  const [onlineInputDraft, setOnlineInputDraft] = useState('');
   const [onlineStatus, setOnlineStatus] = useState<'DISCONNECTED' | 'CREATING' | 'WAITING' | 'CONNECTING' | 'CONNECTED'>('DISCONNECTED');
   const [onlineRole, setOnlineRole] = useState<'HOST' | 'GUEST' | null>(null);
   const [onlineCopyCodeLabel, setOnlineCopyCodeLabel] = useState('Copy Code');
 
-  const peerRef = useRef<unknown>(null);
-  const connRef = useRef<unknown>(null);
+  const peerRef = useRef<PeerJS | null>(null);
+  const connRef = useRef<DataConnection | null>(null);
+  const onlineConnectionsRef = useRef<Map<string, DataConnection>>(new Map());
+  const onlineParticipantsRef = useRef<TradeParticipant[]>([]);
+  const onlineRoleRef = useRef<'HOST' | 'GUEST' | null>(null);
+  const onlineParticipantIdRef = useRef<string | null>(null);
 
   const [myOnlineCollection, setMyOnlineCollection] = useState<SorterEntry[]>([]);
   const [myOnlineSelectedIds, setMyOnlineSelectedIds] = useState<string[]>([]);
@@ -272,156 +539,328 @@ export default function MudaeSorterPage() {
 
   const [onlineDisconnectNotice, setOnlineDisconnectNotice] = useState<string | null>(null);
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const broadcastMyState = (collection: SorterEntry[], selectedIds: string[]) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const conn = connRef.current as any;
-    if (conn && conn.open) {
-      conn.send({
-        type: 'SYNC_STATE',
-        collection,
-        selectedIds,
-      });
+  const broadcastRoomState = (participants: TradeParticipant[]) => {
+    onlineParticipantsRef.current = participants;
+    setOnlineParticipants(participants);
+    const role = onlineRole ?? onlineRoleRef.current;
+    const selfId = onlineParticipantId ?? onlineParticipantIdRef.current;
+    if (role === 'HOST') {
+      setOnlineStatus(participants.length > 1 ? 'CONNECTED' : 'WAITING');
+      for (const connection of onlineConnectionsRef.current.values()) {
+        if (connection.open) connection.send({ type: 'ROOM_STATE', participants });
+      }
+    } else {
+      const connection = connRef.current;
+      const own = participants.find((participant) => participant.id === selfId);
+      if (connection?.open && own) connection.send({ type: 'UPDATE_PARTICIPANT', participant: own });
     }
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const setupConnection = (conn: any) => {
-    connRef.current = conn;
+  const broadcastMyState = (collection: SorterEntry[], selectedIds: string[]) => {
+    const selfId = onlineParticipantIdRef.current;
+    if (!selfId) return;
+    const participants = onlineParticipantsRef.current.map((participant) => {
+      if (participant.id !== selfId) return participant;
+      const defaultRecipient = onlineParticipantsRef.current.find((candidate) => candidate.id !== selfId)?.id;
+      const transfers: Record<string, string> = {};
+      if (defaultRecipient) {
+        for (const id of selectedIds) transfers[id] = defaultRecipient;
+      }
+      return { ...participant, collection, transfers };
+    });
+    broadcastRoomState(participants);
+  };
+
+  const validateRemoteParticipant = (value: unknown, id: string, knownParticipantIds: Set<string>): TradeParticipant | null => {
+    if (!isRecord(value) || !Array.isArray(value.collection) || typeof value.name !== 'string') return null;
+    const collection = value.collection.filter((entry): entry is SorterEntry => (
+      isRecord(entry) && typeof entry.id === 'string' && typeof entry.name === 'string'
+      && (entry.imageUrl === undefined || typeof entry.imageUrl === 'string')
+      && (entry.kakera === undefined || typeof entry.kakera === 'string')
+      && (entry.claimRank === undefined || typeof entry.claimRank === 'string')
+    )).slice(0, 2000);
+    const cardIds = new Set(collection.map((entry) => entry.id));
+    const transfers: Record<string, string> = {};
+    if (isRecord(value.transfers)) {
+      for (const [cardId, recipientId] of Object.entries(value.transfers)) {
+        if (cardIds.has(cardId) && typeof recipientId === 'string' && knownParticipantIds.has(recipientId) && recipientId !== id) {
+          transfers[cardId] = recipientId;
+        }
+      }
+    }
+    return {
+      id,
+      name: value.name.trim().slice(0, 32) || 'Participant',
+      input: '',
+      collection,
+      customKa: '',
+      transfers,
+    };
+  };
+
+  const setupConnection = (conn: DataConnection, isHostConnection: boolean) => {
+    connRef.current = isHostConnection ? connRef.current : conn;
 
     conn.on('open', () => {
-      setOnlineStatus('CONNECTED');
       setOnlineDisconnectNotice(null);
-      conn.send({
-        type: 'SYNC_STATE',
-        collection: myOnlineCollection,
-        selectedIds: myOnlineSelectedIds,
-      });
+      if (isHostConnection) {
+        onlineConnectionsRef.current.set(conn.peer, conn);
+        const participants = onlineParticipantsRef.current;
+        if (participants.length >= 4) {
+          conn.send({ type: 'ROOM_FULL' });
+          conn.close();
+          return;
+        }
+        conn.send({ type: 'ROOM_STATE', participants });
+      } else {
+        conn.send({ type: 'JOIN', name: onlineParticipantsRef.current.find((participant) => participant.id === onlineParticipantIdRef.current)?.name ?? 'Participant' });
+      }
     });
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    conn.on('data', (data: any) => {
-      const payload = data as { type?: string; collection?: SorterEntry[]; selectedIds?: string[] };
-      if (payload?.type === 'SYNC_STATE') {
-        if (Array.isArray(payload.collection)) {
-          setPartnerOnlineCollection(payload.collection);
+    conn.on('data', (data: unknown) => {
+      if (!isRecord(data) || typeof data.type !== 'string') return;
+      if (isHostConnection) {
+        const participants = onlineParticipantsRef.current;
+        if (data?.type === 'JOIN') {
+          if (participants.length >= 4) {
+            conn.send({ type: 'ROOM_FULL' });
+            conn.close();
+            return;
+          }
+          const joiningParticipant = createTradeParticipant(conn.peer, typeof data.name === 'string' ? data.name.trim().slice(0, 32) || `Person ${participants.length + 1}` : `Person ${participants.length + 1}`);
+          const next = [...participants, joiningParticipant];
+          onlineConnectionsRef.current.set(conn.peer, conn);
+          broadcastRoomState(next);
+          return;
         }
-        if (Array.isArray(payload.selectedIds)) {
-          setPartnerOnlineSelectedIds(payload.selectedIds);
+        if (data?.type === 'UPDATE_PARTICIPANT') {
+          const validated = validateRemoteParticipant(data.participant, conn.peer, new Set(participants.map((participant) => participant.id)));
+          if (!validated || !participants.some((participant) => participant.id === conn.peer)) return;
+          broadcastRoomState(participants.map((participant) => participant.id === conn.peer ? validated : participant));
+        }
+        return;
+      }
+
+      if (data?.type === 'ROOM_FULL') {
+        setOnlineStatus('DISCONNECTED');
+        setOnlineDisconnectNotice('This room already has four people. Ask the host for another room.');
+        conn.close();
+      } else if (data?.type === 'ROOM_STATE' && Array.isArray(data.participants)) {
+        const id = onlineParticipantIdRef.current ?? onlineParticipantId;
+        const participants = data.participants;
+        const participantRecords = participants.filter(isRecord);
+        const knownParticipantIds = new Set(participantRecords.flatMap((participant) => (
+          typeof participant.id === 'string' ? [participant.id] : []
+        )));
+        if (id && knownParticipantIds.has(id)) {
+          const currentInput = onlineParticipantsRef.current.find((participant) => participant.id === id)?.input ?? '';
+          const validated = participantRecords
+            .filter((participant) => typeof participant.id === 'string')
+            .map((participant) => {
+              const validatedParticipant = validateRemoteParticipant(participant, participant.id as string, knownParticipantIds);
+              return validatedParticipant?.id === id ? { ...validatedParticipant, input: currentInput } : validatedParticipant;
+            })
+            .filter((participant): participant is TradeParticipant => participant !== null);
+          onlineParticipantsRef.current = validated;
+          setOnlineParticipants(validated);
+          setOnlineStatus('CONNECTED');
         }
       }
     });
 
     conn.on('close', () => {
+      if (isHostConnection) {
+        onlineConnectionsRef.current.delete(conn.peer);
+        const participants = onlineParticipantsRef.current.filter((participant) => participant.id !== conn.peer);
+        const next = participants.map((participant) => ({
+          ...participant,
+          transfers: Object.fromEntries(Object.entries(participant.transfers).filter(([, recipientId]) => recipientId !== conn.peer)),
+        }));
+        broadcastRoomState(next);
+        if (next.length <= 1) setOnlineStatus('WAITING');
+        return;
+      }
       if (connRef.current !== conn) return;
+      connRef.current = null;
       setOnlineStatus('DISCONNECTED');
       setOnlineRole(null);
-      connRef.current = null;
-      setPartnerOnlineCollection([]);
-      setPartnerOnlineSelectedIds([]);
-      setOnlineDisconnectNotice('The other person has disconnected from the online trade room.');
+      onlineRoleRef.current = null;
+      setOnlineParticipantId(null);
+      onlineParticipantIdRef.current = null;
+      onlineParticipantsRef.current = [];
+      setOnlineParticipants([]);
+      setOnlineInputDraft('');
+      setOnlineDisconnectNotice('Connection lost or the room host disconnected.');
     });
 
     conn.on('error', (err: unknown) => {
-      if (connRef.current !== conn) return;
       console.error('Peer connection error:', err);
-      setOnlineStatus('DISCONNECTED');
-      setOnlineDisconnectNotice('Connection lost or the other person disconnected.');
+      setOnlineDisconnectNotice('Connection lost. Check your internet connection and rejoin the room.');
     });
   };
 
   const handleCreateOnlineLobby = async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const activePeer = peerRef.current as any;
+    const activePeer = peerRef.current;
     if (activePeer) activePeer.destroy();
+    onlineConnectionsRef.current.clear();
+    onlineParticipantsRef.current = [];
+    setOnlineParticipants([]);
+    setOnlineParticipantId(null);
+    onlineParticipantIdRef.current = null;
+    setOnlineInputDraft('');
 
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = '';
-    for (let i = 0; i < 6; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-
+    const code = Array.from({ length: 6 }, () => chars.charAt(Math.floor(Math.random() * chars.length))).join('');
     setOnlineRoomCode(code);
     setOnlineStatus('CREATING');
     setOnlineRole('HOST');
+    onlineRoleRef.current = 'HOST';
     setOnlineDisconnectNotice(null);
 
     try {
       const Peer = (await import('peerjs')).default;
       const peer = new Peer(`mudae-trade-${code}`, { debug: 1 });
       peerRef.current = peer;
-
-      peer.on('open', () => {
+      peer.on('open', (id: string) => {
+        const host = createTradeParticipant(id, onlineDisplayName.trim().slice(0, 32) || 'Host');
+        onlineParticipantsRef.current = [host];
+        setOnlineParticipants([host]);
+        setOnlineParticipantId(id);
+        onlineParticipantIdRef.current = id;
         setOnlineStatus('WAITING');
       });
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      peer.on('connection', (conn: any) => {
-        setupConnection(conn);
-      });
-
+      peer.on('connection', (conn) => setupConnection(conn, true));
       peer.on('error', (err: unknown) => {
         console.error('Peer creation error:', err);
         setOnlineStatus('DISCONNECTED');
+        setOnlineDisconnectNotice('Could not create the room. Try again in a moment.');
       });
     } catch (err) {
       console.error('Failed to initialize Peer:', err);
       setOnlineStatus('DISCONNECTED');
+      setOnlineDisconnectNotice('Could not initialize online trading. Check your connection and try again.');
     }
   };
 
   const handleJoinOnlineLobby = async () => {
     const code = joinCodeInput.trim().toUpperCase();
     if (!code) return;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const activePeer = peerRef.current as any;
+    const activePeer = peerRef.current;
     if (activePeer) activePeer.destroy();
 
     setOnlineRoomCode(code);
     setOnlineStatus('CONNECTING');
     setOnlineRole('GUEST');
+    onlineRoleRef.current = 'GUEST';
+    setOnlineInputDraft('');
     setOnlineDisconnectNotice(null);
 
     try {
       const Peer = (await import('peerjs')).default;
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let guestIdStr = '';
-      for (let i = 0; i < 6; i++) guestIdStr += chars.charAt(Math.floor(Math.random() * chars.length));
-
-      const peer = new Peer(`mudae-guest-${guestIdStr}`, { debug: 1 });
+      const guestId = Array.from({ length: 6 }, () => chars.charAt(Math.floor(Math.random() * chars.length))).join('');
+      const peer = new Peer(`mudae-guest-${guestId}`, { debug: 1 });
       peerRef.current = peer;
-
-      peer.on('open', () => {
+      peer.on('open', (id: string) => {
+        const guest = createTradeParticipant(id, onlineDisplayName.trim().slice(0, 32) || `Person ${onlineParticipantsRef.current.length + 1}`);
+        onlineParticipantsRef.current = [...onlineParticipantsRef.current, guest];
+        setOnlineParticipants(onlineParticipantsRef.current);
+        setOnlineParticipantId(id);
+        onlineParticipantIdRef.current = id;
         const conn = peer.connect(`mudae-trade-${code}`, { reliable: true });
-        setupConnection(conn);
+        setupConnection(conn, false);
       });
-
       peer.on('error', (err: unknown) => {
         console.error('Peer join error:', err);
         setOnlineStatus('DISCONNECTED');
+        setOnlineDisconnectNotice('Could not join this room. Check the code and try again.');
       });
     } catch (err) {
       console.error('Failed to join Peer:', err);
       setOnlineStatus('DISCONNECTED');
+      setOnlineDisconnectNotice('Could not initialize online trading. Check your connection and try again.');
     }
   };
 
   const handleDisconnectOnline = () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const conn = connRef.current as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const peer = peerRef.current as any;
+    const connection = connRef.current;
+    const peer = peerRef.current;
     connRef.current = null;
     peerRef.current = null;
-    if (conn) conn.close();
+    if (connection) connection.close();
+    for (const guestConnection of onlineConnectionsRef.current.values()) guestConnection.close();
+    onlineConnectionsRef.current.clear();
+    onlineParticipantsRef.current = [];
+    setOnlineParticipants([]);
+    setOnlineParticipantId(null);
+    onlineParticipantIdRef.current = null;
+    setOnlineInputDraft('');
     if (peer) peer.destroy();
     setOnlineStatus('DISCONNECTED');
     setOnlineRole(null);
+    onlineRoleRef.current = null;
     setOnlineRoomCode('');
     setPartnerOnlineCollection([]);
     setPartnerOnlineSelectedIds([]);
     setOnlineDisconnectNotice(null);
+  };
+
+  const updateLocalTradeParticipant = (participantId: string, update: (participant: TradeParticipant) => TradeParticipant) => {
+    setLocalTradeParticipants((participants) => participants.map((participant) => (
+      participant.id === participantId ? update(participant) : participant
+    )));
+  };
+
+  const updateOnlineParticipant = (update: (participant: TradeParticipant) => TradeParticipant) => {
+    const selfId = onlineParticipantId ?? onlineParticipantIdRef.current;
+    if (!selfId) return;
+    onlineParticipantIdRef.current = selfId;
+    const participants = onlineParticipantsRef.current.map((participant) => (
+      participant.id === selfId ? update(participant) : participant
+    ));
+    broadcastRoomState(participants);
+  };
+
+  const addLocalTradeParticipant = () => {
+    setLocalTradeParticipants((participants) => {
+      if (participants.length >= 4) return participants;
+      return [...participants, createTradeParticipant(`local-person-${Date.now()}`, `Person ${participants.length + 1}`)];
+    });
+  };
+
+  const toggleParticipantCard = (
+    participant: TradeParticipant,
+    participants: TradeParticipant[],
+    cardId: string,
+    update: (next: TradeParticipant) => void,
+  ) => {
+    if (participant.transfers[cardId]) {
+      const transfers = { ...participant.transfers };
+      delete transfers[cardId];
+      update({ ...participant, transfers });
+      return;
+    }
+    const defaultRecipient = participants.find((candidate) => candidate.id !== participant.id);
+    if (!defaultRecipient) return;
+    update({ ...participant, transfers: { ...participant.transfers, [cardId]: defaultRecipient.id } });
+  };
+
+  const updateLocalTransfer = (participantId: string, cardId: string, recipientId: string) => {
+    updateLocalTradeParticipant(participantId, (participant) => {
+      const transfers = { ...participant.transfers };
+      if (recipientId) transfers[cardId] = recipientId;
+      else delete transfers[cardId];
+      return { ...participant, transfers };
+    });
+  };
+
+  const updateOnlineTransfer = (cardId: string, recipientId: string) => {
+    updateOnlineParticipant((participant) => {
+      const transfers = { ...participant.transfers };
+      if (recipientId) transfers[cardId] = recipientId;
+      else delete transfers[cardId];
+      return { ...participant, transfers };
+    });
   };
 
   const handleToggleMyOnlineCard = (id: string) => {
@@ -1107,10 +1546,9 @@ export default function MudaeSorterPage() {
                 </button>
               </div>
               <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-300">
-                <li>Save and reopen sorter collections, with a warning before unsaved work is replaced.</li>
-                <li>Edit saved collection names or delete saved collections.</li>
-                <li>Optionally remove divorced cards from the loaded collection.</li>
-                <li>Fixed the collection save flow in the Electron app.</li>
+                <li>Added local and online group trades for up to four participants, with per-card recipient selection.</li>
+                <li>Added a separate trade command for each giver-to-recipient exchange and compact transfer card summaries.</li>
+                <li>Online Trade Zone in v0.1.9 is incompatible with older versions; all participants must update to v0.1.9.</li>
               </ul>
             </section>
           </div>
@@ -1179,6 +1617,58 @@ export default function MudaeSorterPage() {
         </div>
 
         {activeTab === 'trade' && (
+          <div className="mt-6 flex flex-col gap-5">
+            <section className="rounded-xl border border-emerald-500/20 bg-slate-900/50 p-4 sm:p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-widest text-emerald-300">Local Group Trade</h2>
+                  <p className="mt-1 text-xs text-slate-400">Add up to four people, load each collection, then assign every card to its recipient.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addLocalTradeParticipant}
+                  disabled={localTradeParticipants.length >= 4}
+                  className="min-h-11 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  Add participant ({localTradeParticipants.length}/4)
+                </button>
+              </div>
+              <div className="mt-4">
+                <TradeTransferSummary participants={localTradeParticipants} />
+              </div>
+              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                {localTradeParticipants.map((participant, index) => (
+                  <TradeParticipantPanel
+                    key={participant.id}
+                    participant={participant}
+                    participants={localTradeParticipants}
+                    canEdit
+                    color={(['teal', 'purple', 'amber', 'pink'] as const)[index]}
+                    parseEntries={parseEntries}
+                    onNameChange={(name) => updateLocalTradeParticipant(participant.id, (current) => ({ ...current, name }))}
+                    onInputChange={(input) => updateLocalTradeParticipant(participant.id, (current) => ({ ...current, input }))}
+                    onLoad={() => updateLocalTradeParticipant(participant.id, (current) => ({ ...current, collection: parseEntries(current.input), transfers: {} }))}
+                    onCustomKaChange={(customKa) => updateLocalTradeParticipant(participant.id, (current) => ({ ...current, customKa }))}
+                    onAddKa={() => updateLocalTradeParticipant(participant.id, (current) => {
+                      const value = current.customKa.trim();
+                      if (!value) return current;
+                      return {
+                        ...current,
+                        collection: [{ id: `pure-ka-${Date.now()}`, name: 'Pure Kakera', kakera: value }, ...current.collection],
+                        customKa: '',
+                      };
+                    })}
+                    onClear={() => updateLocalTradeParticipant(participant.id, (current) => ({ ...current, input: '', collection: [], customKa: '', transfers: {} }))}
+                    onToggleCard={(cardId) => toggleParticipantCard(participant, localTradeParticipants, cardId, (next) => updateLocalTradeParticipant(participant.id, () => next))}
+                    onRecipientChange={(cardId, recipientId) => updateLocalTransfer(participant.id, cardId, recipientId)}
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {false && activeTab === 'trade' && (
           <div className="mt-6 flex flex-col gap-8">
             <section className="rounded-xl border border-emerald-500/20 bg-slate-900/50 p-4 sm:p-6 shadow-lg shadow-emerald-950/20">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -1365,7 +1855,7 @@ export default function MudaeSorterPage() {
                           >
                             <div className="aspect-[2/3] w-full bg-slate-800">
                               {card.imageUrl ? (
-                                <img src={getImageUrl(card.imageUrl)} alt={card.name} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                                <img src={getAllowedImageUrl(card.imageUrl)} alt={card.name} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
                               ) : (
                                 <div className="flex flex-col h-full w-full items-center justify-center bg-gradient-to-br from-amber-950/90 to-yellow-950/70 text-amber-200 p-2 text-center">
                                   <img src="/Kakera.webp" alt="Kakera" className="h-12 w-12 object-contain drop-shadow" />
@@ -1481,6 +1971,105 @@ export default function MudaeSorterPage() {
         )}
 
         {activeTab === 'online' && (
+          <div className="mt-6 flex flex-col gap-5">
+            <section className="rounded-xl border border-indigo-500/20 bg-slate-900/50 p-4 sm:p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-widest text-indigo-300">Online Group Trade</h2>
+                  <p className="mt-1 text-xs text-slate-400">Share one room code with up to three other participants. Each person controls their own cards and recipients.</p>
+                </div>
+                {onlineStatus !== 'DISCONNECTED' && onlineStatus !== 'CREATING' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+                      {onlineStatus === 'CONNECTED' ? `Connected · ${onlineParticipants.length}/4` : onlineStatus === 'WAITING' ? 'Waiting for participants' : 'Connecting'}
+                    </span>
+                    <span className="rounded bg-slate-950 px-3 py-1 font-mono text-sm text-indigo-200">{onlineRoomCode}</span>
+                    <button type="button" onClick={handleCopyRoomCode} className="min-h-9 rounded-lg bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700">{onlineCopyCodeLabel}</button>
+                    <button type="button" onClick={handleDisconnectOnline} className="min-h-9 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs text-rose-300 hover:bg-rose-500/20">Disconnect</button>
+                  </div>
+                )}
+              </div>
+              <p className="mt-3 text-xs text-slate-500">The host creates the room; everyone joins using the same six-character code.</p>
+              {onlineStatus === 'DISCONNECTED' && (
+                <label className="mt-4 block max-w-sm text-xs font-semibold text-slate-300">
+                  Your name
+                  <input
+                    value={onlineDisplayName}
+                    onChange={(event) => setOnlineDisplayName(event.target.value)}
+                    maxLength={32}
+                    placeholder="Name shown to the other participants"
+                    className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                  />
+                </label>
+              )}
+              {onlineDisconnectNotice && (
+                <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/30 p-3 text-xs text-amber-200">{onlineDisconnectNotice}</p>
+              )}
+              {onlineStatus === 'DISCONNECTED' && (
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-4">
+                    <h3 className="text-xs font-bold uppercase text-slate-200">Host a room</h3>
+                    <p className="mt-1 text-xs text-slate-500">Create a code for the other participants to join.</p>
+                    <button type="button" onClick={handleCreateOnlineLobby} className="mt-3 min-h-10 rounded-lg bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30">Create room</button>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-4">
+                    <h3 className="text-xs font-bold uppercase text-slate-200">Join a room</h3>
+                    <div className="mt-3 flex gap-2">
+                      <input value={joinCodeInput} onChange={(event) => setJoinCodeInput(event.target.value)} maxLength={6} placeholder="6-character code" className="min-h-10 min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs uppercase text-slate-200" />
+                      <button type="button" onClick={handleJoinOnlineLobby} disabled={!joinCodeInput.trim()} className="min-h-10 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-black disabled:opacity-40">Join</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(onlineStatus === 'CREATING' || onlineStatus === 'WAITING' || onlineStatus === 'CONNECTING') && (
+                <div className="mt-4 rounded-lg border border-indigo-500/20 bg-slate-950/50 p-4 text-center text-xs text-slate-300">
+                  {onlineStatus === 'WAITING' ? 'Share this code with up to three people.' : onlineStatus === 'CREATING' ? 'Creating your room…' : 'Joining the room…'}
+                </div>
+              )}
+              {onlineStatus === 'CONNECTED' && (
+                <>
+                <div className="mt-4">
+                  <TradeTransferSummary participants={onlineParticipants} />
+                </div>
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  {onlineParticipants.map((participant, index) => (
+                    <TradeParticipantPanel
+                      key={participant.id}
+                      participant={participant}
+                      participants={onlineParticipants}
+                      canEdit={participant.id === onlineParticipantId || participant.id === onlineParticipantIdRef.current}
+                      color={(['teal', 'purple', 'amber', 'pink'] as const)[index]}
+                      inputValue={participant.id === onlineParticipantId || participant.id === onlineParticipantIdRef.current ? onlineInputDraft : undefined}
+                      parseEntries={parseEntries}
+                      onNameChange={(name) => updateOnlineParticipant((current) => ({ ...current, name }))}
+                      onInputChange={setOnlineInputDraft}
+                      onLoad={() => updateOnlineParticipant((current) => ({ ...current, collection: parseEntries(onlineInputDraft), transfers: {} }))}
+                      onCustomKaChange={(customKa) => updateOnlineParticipant((current) => ({ ...current, customKa }))}
+                      onAddKa={() => updateOnlineParticipant((current) => {
+                        const value = current.customKa.trim();
+                        if (!value) return current;
+                        return {
+                          ...current,
+                          collection: [{ id: `pure-ka-${Date.now()}`, name: 'Pure Kakera', kakera: value }, ...current.collection],
+                          customKa: '',
+                        };
+                      })}
+                      onClear={() => {
+                        setOnlineInputDraft('');
+                        updateOnlineParticipant((current) => ({ ...current, input: '', collection: [], customKa: '', transfers: {} }));
+                      }}
+                      onToggleCard={(cardId) => toggleParticipantCard(participant, onlineParticipants, cardId, (next) => updateOnlineParticipant(() => next))}
+                      onRecipientChange={(cardId, recipientId) => updateOnlineTransfer(cardId, recipientId)}
+                    />
+                  ))}
+                </div>
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {false && activeTab === 'online' && (
           <div className="mt-6 flex flex-col gap-8">
             {/* Connection / Lobby Control Bar */}
             <section className="rounded-xl border border-indigo-500/20 bg-slate-900/60 p-4 sm:p-6 shadow-lg shadow-indigo-950/20">
